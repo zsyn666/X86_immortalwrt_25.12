@@ -1,0 +1,29 @@
+#!/bin/sh
+set -e
+
+test -x /usr/bin/zsh || exit 1
+
+uci set dhcp.lan=dhcp
+uci set dhcp.lan.interface=lan
+uci set dhcp.lan.ignore=1
+uci set dhcp.lan.dhcpv6=disabled
+uci set dhcp.lan.ra=disabled
+uci set dhcp.lan.ndp=disabled
+uci set 'dhcp.@dnsmasq[0].dns_redirect=0'
+uci set luci.main.lang=zh_cn
+uci set luci.main.mediaurlbase=/luci-static/7dollar
+uci -q delete uhttpd.main.listen_https || :
+uci add_list 'uhttpd.main.listen_https=0.0.0.0:443'
+uci add_list 'uhttpd.main.listen_https=[::]:443'
+uci set uhttpd.main.redirect_https=1
+uci set nikki.config.enabled=0
+# Clients that opt in to AdGuard Home keep their selected DNS resolver.
+uci set nikki.proxy.ipv4_dns_hijack=0
+uci set nikki.proxy.ipv6_dns_hijack=0
+
+# Service setup and credentials are supplied from the management network.
+/etc/init.d/adguardhome disable
+/etc/init.d/lucky disable
+
+uci commit || exit 1
+touch /etc/config/.bios-first-boot-ready

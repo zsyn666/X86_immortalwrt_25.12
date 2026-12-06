@@ -1,0 +1,109 @@
+name: Build ImmortalWrt x86-64 BIOS
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths-ignore:
+      - '**.md'
+      - LICENSE
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check script syntax
+        run: |
+          bash -n build.sh
+          for script in files/usr/sbin/network-setup files/lib/preinit/11_bios_console_only \
+            files/etc/uci-defaults/zz-bios-bypass files/etc/profile.d/*.sh console-zh/src/*.sh; do
+            sh -n "$script"
+          done
+          python3 -m py_compile ./*.py
+
+  build:
+    if: github.event_name != 'pull_request'
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      BUILD_JOBS: 4
+      PYTHONDONTWRITEBYTECODE: 1
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Reclaim runner disk space
+        run: |
+          printf 'BUILD_WORKDIR=%s/immortalwrt-bios\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
+            /usr/local/share/boost /opt/hostedtoolcache/CodeQL /usr/share/swift
+          sudo apt-get clean
+          df -h "$RUNNER_TEMP"
+
+      - name: Install build and VM test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential clang flex bison gawk gcc-multilib gettext git \
+            libelf-dev libncurses-dev libssl-dev python3 python3-pyelftools \
+            python3-setuptools rsync swig unzip wget xxd zlib1g-dev zstd file curl \
+            qemu-system-x86 qemu-utils openssh-client
+          sudo apt-get clean
+          available=$(df --output=avail -B1 "$RUNNER_TEMP" | tail -n 1)
+          if (( available < 29 * 1024**3 )); then
+            echo '::error::The build and test need at least 29 GiB of free disk space.'
+            exit 1
+          fi
+
+      - name: Build firmware and checksums
+        run: bash build.sh 2>&1 | tee "$RUNNER_TEMP/immortalwrt-build.log"
+
+      - name: Verify BIOS boot, networking and services
+        run: |
+          image="$BUILD_WORKDIR/candidate/immortalwrt-25.12.2-x86-64-generic-ext4-combined.img.gz"
+          (
+            cd "$BUILD_WORKDIR/candidate"
+            sha256sum -c SHA256SUMS
+            sha256sum -c console-zh-1-r1.apk.sha256
+          )
+          {
+            python3 smoke.py "$image"
+            python3 test-applications.py "$image"
+            python3 test-forwarding.py "$image" --with-nikki
+          } 2>&1 | tee "$RUNNER_TEMP/immortalwrt-tests.log"
+          cp README.md "$BUILD_WORKDIR/candidate/first-boot.zh-CN.md"
+
+      - name: Upload verified firmware
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: immortalwrt-25.12.2-x86-64-bios-${{ github.run_number }}
+          path: ${{ runner.temp }}/immortalwrt-bios/candidate/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+      - name: Upload diagnostic logs
+        if: failure()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: build-logs-${{ github.run_number }}
+          path: ${{ runner.temp }}/immortalwrt-*.log
+          if-no-files-found: ignore
+          retention-days: 7

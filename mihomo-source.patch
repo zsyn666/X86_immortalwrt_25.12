@@ -1,0 +1,18 @@
+--- a/Makefile
++++ b/Makefile
+@@ -4,11 +4,10 @@
+ PKG_VERSION:=1.19.32
+ 
+ PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
+-PKG_SOURCE_SUBDIR:=$(PKG_NAME)-$(PKG_VERSION)
+-PKG_SOURCE_PROTO:=git
+-PKG_SOURCE_URL:=https://github.com/MetaCubeX/mihomo.git
+-PKG_SOURCE_VERSION:=v1.19.32
+-PKG_MIRROR_HASH:=adeda246f528b8b91c64ef1202157140d6f3bb5e855bccde30000188f367a0c3
++PKG_SOURCE_URL:=https://codeload.github.com/MetaCubeX/mihomo/tar.gz
++PKG_SOURCE_URL_FILE:=88dcbf7f1614a67c3b36b848ee3592dfa92ada36
++PKG_HASH:=77643ec763a92b330a0b4a44870f78ee05c08792897e7f5e40a3654415c5f077
++PKG_UNPACK = $(STAGING_DIR_HOST)/bin/libdeflate-gzip -dc $(DL_DIR)/$(PKG_SOURCE) | $(HOST_TAR) -C $(PKG_BUILD_DIR) $(TAR_OPTIONS) --strip-components=1
+ 
+ PKG_LICENSE:=GPL3.0+
+ PKG_MAINTAINER:=Joseph Mory <morytyann@gmail.com>

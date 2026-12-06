@@ -1,0 +1,3 @@
+# Leave the early failsafe console available without assigning its stock IP.
+preinit_ip_config() { :; }
+preinit_net_echo() { :; }

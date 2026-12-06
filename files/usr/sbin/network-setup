@@ -1,0 +1,151 @@
+#!/bin/sh
+
+state=/etc/config/.bios-network-configured
+network=/etc/config/network
+lock=/tmp/bios-network-setup
+backup=$lock/network
+changed=0
+
+cleanup() {
+    if [ "$changed" = 1 ]; then
+        uci -q revert network
+        if cp "$backup" "$network"; then
+            ubus call network reload >/dev/null 2>&1
+            printf '%s\n' '已恢复修改前的网络配置。'
+        else
+            printf '%s\n' "恢复失败。原始配置保存在 $backup。" >&2
+            return
+        fi
+    fi
+    rm -f "$backup"
+    rmdir "$lock"
+}
+
+valid_static() {
+    case "$1:$2:$3" in *[!0-9./:]*) return 1 ;; esac
+    awk -v cidr="$1" -v gateway="$2" -v dns="$3" '
+        function ip(value, parts, i, sum) {
+            if (split(value, parts, /[.]/) != 4 ||
+                parts[1] < 1 || parts[1] == 127 || parts[1] > 223)
+                return -1
+            for (i = 1; i <= 4; i++) {
+                if (parts[i] !~ /^(0|[1-9][0-9]?[0-9]?)$/ || parts[i] > 255)
+                    return -1
+                sum = sum * 256 + parts[i]
+            }
+            return sum
+        }
+        BEGIN {
+            if (split(cidr, range, "/") != 2 ||
+                range[2] !~ /^[1-9][0-9]?$/ || range[2] > 30)
+                exit 1
+            address = ip(range[1])
+            router = ip(gateway)
+            resolver = ip(dns)
+            size = 2 ^ (32 - range[2])
+            network = int(address / size) * size
+            broadcast = network + size - 1
+            exit !(address > network && address < broadcast &&
+                router > network && router < broadcast && router != address &&
+                resolver > 0)
+        }'
+}
+
+if [ "$(id -u)" != 0 ] || [ ! -t 0 ] || [ ! -t 1 ]; then
+    printf '%s\n' '请在控制台使用 root 交互运行。' >&2
+    exit 1
+fi
+case "$(readlink /proc/self/fd/0)" in
+    /dev/console|/dev/tty[0-9]*|/dev/ttyS[0-9]*|/dev/hvc[0-9]*) ;;
+    *) printf '%s\n' '请从虚拟机本地控制台运行。' >&2; exit 1 ;;
+esac
+
+while :; do
+    printf '\n%s\n' '旁路由管理地址' '1) DHCP 自动获取' '2) 静态 IPv4' '3) 退出'
+    printf '%s' '请选择 [1-3]：'
+    IFS= read -r choice || exit 0
+    case "$choice" in
+        1) mode=dhcp; break ;;
+        2)
+            printf '%s' 'IPv4/CIDR：'
+            IFS= read -r address || exit 0
+            printf '%s' '网关：'
+            IFS= read -r gateway || exit 0
+            printf '%s' 'DNS：'
+            IFS= read -r dns || exit 0
+            if valid_static "$address" "$gateway" "$dns"; then
+                mode=static
+                break
+            fi
+            printf '%s\n' '请输入有效的主机地址、/1 至 /30 网段、同网段网关和 DNS。'
+            ;;
+        3) exit 0 ;;
+        *) printf '%s\n' '请输入 1、2 或 3。' ;;
+    esac
+done
+
+printf '%s\n' "模式：$mode"
+if [ "$mode" = static ]; then
+    printf '%s\n' "地址：$address" "网关：$gateway" "DNS：$dns"
+fi
+printf '%s' '应用设置？[y/N]：'
+IFS= read -r answer || exit 0
+case "$answer" in y|Y) ;; *) exit 0 ;; esac
+
+if ! ubus -t 60 wait_for network >/dev/null 2>&1; then
+    printf '%s\n' '网络服务暂未就绪，请稍后在控制台重试。' >&2
+    exit 1
+fi
+
+if ! mkdir "$lock" 2>/dev/null; then
+    printf '%s\n' '另一个配置操作正在运行，请稍后重试。' >&2
+    exit 1
+fi
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+if ! awk -F: '$1 == "root" && $2 != "" && $2 !~ /^[!*]/ { found=1 } END {exit !found}' /etc/shadow; then
+    printf '%s\n' '请先设置 root 密码。'
+    passwd root || exit 1
+fi
+
+if ! cp "$network" "$backup"; then
+    exit 1
+fi
+if [ -n "$(uci changes network)" ]; then
+    printf '%s\n' '已有尚未提交的网络设置。请先在 LuCI 中应用或放弃更改。' >&2
+    exit 1
+fi
+changed=1
+for option in ipaddr netmask gateway dns; do
+    uci -q delete "network.lan.$option"
+done
+uci set "network.lan.proto=$mode" &&
+uci set network.lan.auto=1 || exit 1
+if [ "$mode" = static ]; then
+    uci set "network.lan.ipaddr=$address" &&
+    uci set "network.lan.gateway=$gateway" &&
+    uci add_list "network.lan.dns=$dns" || exit 1
+fi
+uci commit network && ubus call network reload >/dev/null || exit 1
+
+printf '%s\n' '正在等待管理地址生效……'
+attempt=0
+while [ "$attempt" -lt 30 ]; do
+    status=$(ubus call network.interface.lan status 2>/dev/null)
+    if [ "$(jsonfilter -s "$status" -e '@.up')" = true ] &&
+       [ "$(jsonfilter -s "$status" -e '@.proto')" = "$mode" ]; then
+        live=$(jsonfilter -s "$status" -e '@["ipv4-address"][0].address')
+        if [ -n "$live" ] && { [ "$mode" = dhcp ] || [ "$live" = "${address%/*}" ]; }; then
+            touch "$state" || exit 1
+            changed=0
+            printf '%s\n' "管理地址：https://$live/"
+            exit 0
+        fi
+    fi
+    attempt=$((attempt + 1))
+    sleep 1
+done
+
+printf '%s\n' '等待 IPv4 地址超时，请检查虚拟网卡和上级网络，再运行 network-setup。' >&2
+exit 1
