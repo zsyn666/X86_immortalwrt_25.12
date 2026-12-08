@@ -65,7 +65,7 @@ qemu-img convert -f raw -O qcow2 immortalwrt-25.12.2-x86-64-generic-ext4-combine
 1. 在 LuCI 的「服务 → AdGuard Home」启用服务并完成初次设置。若要让 AdGuard Home 监听 53，可先把 dnsmasq 的 DNS 监听改到其他端口。旁路由的 LAN DHCP 默认关闭。
 2. 向导可先创建名为 `root` 的临时 AdGuard Home 账户，再从设备的 SSH 或虚拟机控制台运行 `adguard-root-sync`。输入当前 OpenWrt root 密码后，命令验证该密码，并在 AdGuard Home 中保存独立的 bcrypt 哈希。默认创建设备自己的 HTTPS 证书，管理端口为 `3443`。若已有 HTTPS 设置，命令保留现有端口和证书。
 3. 日后改动 OpenWrt root 密码时，再运行一次 `adguard-root-sync`。镜像中没有统一管理密码。
-4. 需要替经过旁路由的客户端接管普通 DNS 时，在 LuCI 启用「接管局域网 DNS」。默认关闭。AdGuard Home 在 53 端口提供 TCP 和 UDP 服务且探测解析成功时，才安装重定向。探测失败时自动撤下，服务恢复后重新安装。
+4. 需要替经过旁路由的客户端接管 IPv4 普通 DNS 时，在 LuCI 启用「接管局域网 DNS」。默认关闭。AdGuard Home 在 LAN 地址的 53 端口提供 TCP 和 UDP 服务且探测解析成功时，才安装重定向。探测失败时自动撤下，服务恢复后重新安装。
 
 新建的 AdGuard Home 配置并行查询本机 Nikki DNS（`127.0.0.1:1053`）、阿里 DNS（`https://223.5.5.5/dns-query`）和 DNSPod（`https://120.53.53.53/dns-query`）。两条直连 DoH 同时用于兜底，单次上游超时为 3 秒，AdGuard Home 在 Nikki 尚未就绪时也能解析。Nikki 的订阅混入配置也使用直连 DoH，避免备用 DNS 依赖代理组。旧镜像升级保留已有配置文件，其中的自定义 DNS 上游需要按需更新。
 

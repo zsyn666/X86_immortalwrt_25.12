@@ -172,7 +172,7 @@ def main():
         with Guest(work, disk, "user,id=lan,restrict=on", args.kvm, capture=False) as guest:
             configure_static(guest, "10.44.0.1", "10.44.0.254")
             adguard_initial_defaults(guest)
-            adguard_filtering(guest)
+            adguard_filtering(guest, "10.44.0.1")
             adguard_guard_and_root_login(guest)
             lucky_web(guest)
 
