@@ -142,7 +142,7 @@ def verify_nikki(router, client, server):
     router.command(
         "for n in $(seq 1 12); do "
         "nft list table inet nikki >/dev/null 2>&1 && pidof mihomo >/dev/null && exit 0; "
-        "sleep 1; done; logread -e nikki | tail -14; exit 1"
+        "sleep 1; done; tail -n 12 /var/log/nikki/app.log /var/log/nikki/core.log; exit 1"
     )
     importlib.import_module("test-applications").adguard_filtering(router, "10.44.0.1")
     for name, software, shortcut in (("shortcut-fe", 0, 1), ("software", 1, 0)):

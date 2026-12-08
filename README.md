@@ -53,12 +53,21 @@ qemu-img convert -f raw -O qcow2 immortalwrt-25.12.2-x86-64-generic-ext4-combine
 | 组件 | 默认行为与用法 |
 | --- | --- |
 | **Turbo ACC** | 独立 LuCI 页面，默认关闭。软件流量分载和 Shortcut-FE 互斥。每次切换后使用新连接复测代理和 DNS。 |
-| **AdGuard Home** | LuCI 有管理入口。配置完成后，把指定客户端的 DNS 指到旁路由。若监听 UDP/TCP 53，请先确认 dnsmasq 的监听端口。 |
-| **Nikki / Mihomo** | 导入自己的配置后启用。默认关闭 IPv4、IPv6 DNS 劫持，便于保留客户端指定的 AdGuard Home。 |
+| **AdGuard Home** | 默认关闭。完成向导后可把客户端 DNS 指到旁路由。镜像已加入直连 DoH 兜底及带健康检查的 DNS 接管开关。 |
+| **Nikki / Mihomo** | 导入配置后启用。默认关闭 IPv4、IPv6 DNS 劫持，备用 DNS 使用直连 DoH。 |
 | **Lucky** | 提供中文 LuCI 入口。按需启用服务并单独配置公网访问规则。 |
 | **WireGuard** | 预装内核模块、`wireguard-tools` 和 `luci-proto-wireguard`。在「网络 → 接口」配置密钥和对端。 |
 | **网络唤醒** | 预装 `luci-app-wol`、`luci-i18n-wol-zh-cn` 和 `etherwake`。例如使用 `etherwake -i br-lan <MAC>` 在同一二层网络发送唤醒帧。 |
 | **主题和控制台** | 默认 7dollar，可切换 Bootstrap。VGA 字库覆盖首启菜单及 `network-setup` 提示。查看其他中文文本可使用带中文字体的 SSH 或串口终端。 |
+
+### AdGuard Home 与 Nikki
+
+1. 在 LuCI 的「服务 → AdGuard Home」启用服务并完成初次设置。若要让 AdGuard Home 监听 53，可先把 dnsmasq 的 DNS 监听改到其他端口。旁路由的 LAN DHCP 默认关闭。
+2. 向导可先创建名为 `root` 的临时 AdGuard Home 账户，再从设备的 SSH 或虚拟机控制台运行 `adguard-root-sync`。输入当前 OpenWrt root 密码后，命令验证该密码，并在 AdGuard Home 中保存独立的 bcrypt 哈希。默认创建设备自己的 HTTPS 证书，管理端口为 `3443`。若已有 HTTPS 设置，命令保留现有端口和证书。
+3. 日后改动 OpenWrt root 密码时，再运行一次 `adguard-root-sync`。镜像中没有统一管理密码。
+4. 需要替经过旁路由的客户端接管普通 DNS 时，在 LuCI 启用「接管局域网 DNS」。默认关闭。AdGuard Home 在 53 端口提供 TCP 和 UDP 服务且探测解析成功时，才安装重定向。探测失败时自动撤下，服务恢复后重新安装。
+
+新建的 AdGuard Home 配置并行查询本机 Nikki DNS（`127.0.0.1:1053`）、阿里 DNS（`https://223.5.5.5/dns-query`）和 DNSPod（`https://120.53.53.53/dns-query`）。两条直连 DoH 同时用于兜底，单次上游超时为 3 秒，AdGuard Home 在 Nikki 尚未就绪时也能解析。Nikki 的订阅混入配置也使用直连 DoH，避免备用 DNS 依赖代理组。旧镜像升级保留已有配置文件，其中的自定义 DNS 上游需要按需更新。
 
 ## 旧镜像的 VGA 中文修复
 
@@ -106,7 +115,7 @@ python3 test-forwarding.py "$image" --with-nikki
 ```
 
 - `smoke.py` 检查 SeaBIOS 启动、未配置状态、DHCP 和静态 IPv4、重启、SSH 默认 Zsh、LuCI、WireGuard 握手与网络唤醒发包。
-- `test-applications.py` 检查隔离 DNS 上的 AdGuard Home 过滤和 Lucky 本地管理页。
+- `test-applications.py` 检查 AdGuard Home 的备用 DNS、过滤、接管开关与健康检查、root 凭据的 HTTPS 登录，以及 Lucky 本地管理页。
 - `test-forwarding.py` 让两端流量实际经过旁路由，检查软件分载和 Shortcut-FE 的转发计数，并复测 Nikki 分流与 AdGuard Home DNS。
 - VGA 中文可直接在虚拟机画面检查。实体设备能否被唤醒需要在实际二层网络验证。
 

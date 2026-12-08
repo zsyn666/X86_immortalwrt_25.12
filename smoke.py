@@ -185,6 +185,10 @@ def luci_pages(guest, https):
         with opener.open(base + "admin/services/" + path, timeout=15) as response:
             if b"/luci-static/7dollar" not in response.read():
                 raise AssertionError(f"LuCI page did not render: {path}")
+    adguard_view = f"https://127.0.0.1:{https}/luci-static/resources/view/adguardhome/config.js"
+    with opener.open(adguard_view, timeout=15) as response:
+        if b"hijackOpt" not in response.read():
+            raise AssertionError("LuCI does not serve the AdGuard Home DNS redirect switch")
     rpc_url = f"https://127.0.0.1:{https}/ubus"
     session = ubus_call(
         opener, rpc_url, "0" * 32, "session", "login",

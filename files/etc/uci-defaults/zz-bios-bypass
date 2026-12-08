@@ -20,9 +20,14 @@ uci set nikki.config.enabled=0
 # Clients that opt in to AdGuard Home keep their selected DNS resolver.
 uci set nikki.proxy.ipv4_dns_hijack=0
 uci set nikki.proxy.ipv6_dns_hijack=0
+uci set nikki.mixin.mixin_file_content=1
+uci add_list nikki.proxy.reserved_ip=223.5.5.5/32
+uci add_list nikki.proxy.reserved_ip=120.53.53.53/32
+uci set adguardhome.config.hijack=0
 
 # Service setup and credentials are supplied from the management network.
 /etc/init.d/adguardhome disable
+/etc/init.d/adguard-dns-guard enable
 /etc/init.d/lucky disable
 
 uci commit || exit 1

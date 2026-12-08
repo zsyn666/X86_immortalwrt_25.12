@@ -1,0 +1,45 @@
+#!/bin/sh
+
+remove_redirect() {
+    nft delete table inet adguard_dns_guard 2>/dev/null || :
+}
+
+healthy() {
+    netstat -lntup 2>/dev/null | awk '
+        $4 ~ /:53$/ && $NF ~ /\/AdGuardHome$/ {
+            if ($1 ~ /^tcp/) tcp=1
+            if ($1 ~ /^udp/) udp=1
+        }
+        END { exit !(tcp && udp) }
+    ' || return 1
+    nslookup -type=A www.iana.org 127.0.0.1 >/dev/null 2>&1 &
+    probe=$!
+    (sleep 3; kill "$probe" 2>/dev/null) &
+    timer=$!
+    wait "$probe"
+    result=$?
+    kill "$timer" 2>/dev/null || :
+    wait "$timer" 2>/dev/null || :
+    return "$result"
+}
+
+trap 'exit 0' TERM INT
+trap remove_redirect EXIT
+
+while :; do
+    if [ "$(uci -q get adguardhome.config.hijack)" = 1 ] && healthy; then
+        if ! nft list table inet adguard_dns_guard >/dev/null 2>&1; then
+            nft -f - <<'EOF'
+table inet adguard_dns_guard {
+    chain lan_dns {
+        type nat hook prerouting priority dstnat - 5; policy accept;
+        iifname "br-lan" meta l4proto { tcp, udp } th dport 53 counter redirect to :53
+    }
+}
+EOF
+        fi
+    else
+        remove_redirect
+    fi
+    sleep 5
+done

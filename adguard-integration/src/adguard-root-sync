@@ -1,0 +1,91 @@
+#!/bin/sh
+set -eu
+umask 077
+
+config=$(uci -q get adguardhome.config.config_file || echo /etc/adguardhome/adguardhome.yaml)
+workdir=$(uci -q get adguardhome.config.work_dir || echo /var/lib/adguardhome)
+if [ ! -s "$config" ]; then
+    echo 'Complete the AdGuard Home setup wizard before synchronizing the root password.' >&2
+    exit 1
+fi
+
+hash=$(/usr/libexec/adguard-root-auth)
+directory=${config%/*}
+lock=/var/lock/adguard-root-sync
+mkdir "$lock" || exit 1
+stage=
+trap '[ -z "$stage" ] || rm -rf "$stage"; rmdir "$lock"' EXIT
+trap 'exit 1' HUP INT TERM
+stage=$(mktemp -d "$directory/.root-sync.XXXXXXXX")
+
+cp -p "$config" "$stage/previous.yaml"
+HASH="$hash" yq 'del(.users[] | select(.name == "root")) |
+    .users += [{"name": "root", "password": strenv(HASH)}]' "$config" > "$stage/next.yaml"
+unset hash
+
+port=$(yq '.tls.port_https // 0' "$stage/next.yaml")
+if [ "$(yq '.tls.enabled // false' "$stage/next.yaml")" != true ]; then
+    address=$(ubus call network.interface.lan status |
+        jsonfilter -e '@["ipv4-address"][0].address')
+    if [ -z "$address" ]; then
+        echo 'Set a LAN IPv4 address before configuring HTTPS.' >&2
+        exit 1
+    fi
+    port=0
+    cert="$directory/openwrt-management.crt"
+    key="$directory/openwrt-management.key"
+    if [ ! -s "$cert" ] || [ ! -s "$key" ] ||
+        ! openssl x509 -in "$cert" -noout -checkip "$address" >/dev/null 2>&1 ||
+        ! openssl x509 -in "$cert" -noout -checkend 86400 >/dev/null 2>&1; then
+        openssl req -x509 -nodes -newkey ec -pkeyopt ec_paramgen_curve:P-256 -days 730 \
+            -subj '/CN=AdGuard Home' -addext "subjectAltName=IP:$address" \
+            -keyout "$stage/management.key" -out "$stage/management.crt"
+        mv -f "$stage/management.crt" "$cert"
+        mv -f "$stage/management.key" "$key"
+    fi
+    CERT="$cert" KEY="$key" ADDRESS="$address" yq -i '
+        .tls.enabled = true | .tls.server_name = strenv(ADDRESS) |
+        .tls.port_dns_over_tls = 0 |
+        .tls.port_dns_over_quic = 0 | .tls.certificate_path = strenv(CERT) |
+        .tls.private_key_path = strenv(KEY)' "$stage/next.yaml"
+fi
+if [ "$port" -eq 0 ]; then
+    port=3443
+    if netstat -lnt | awk '$4 ~ /:3443$/ { found=1 } END { exit !found }'; then
+        echo 'HTTPS port 3443 is already in use.' >&2
+        exit 1
+    fi
+    yq -i '.tls.port_https = 3443' "$stage/next.yaml"
+fi
+yq -i '.tls.force_https = true' "$stage/next.yaml"
+
+AdGuardHome --check-config --config "$stage/next.yaml" --work-dir "$workdir"
+was_running=0
+if /etc/init.d/adguardhome status >/dev/null 2>&1; then
+    was_running=1
+    /etc/init.d/adguardhome stop
+fi
+mv -f "$stage/next.yaml" "$config"
+if [ "$was_running" -eq 1 ]; then
+    ready=0
+    if /etc/init.d/adguardhome start; then
+        for attempt in $(seq 1 10); do
+            if netstat -lntp 2>/dev/null | awk -v port=":$port" '
+                $4 ~ (port "$") && $NF ~ /\/AdGuardHome$/ { found=1 }
+                END { exit !found }
+            '; then
+                ready=1
+                break
+            fi
+            sleep 1
+        done
+    fi
+    if [ "$ready" -eq 0 ]; then
+        /etc/init.d/adguardhome stop || :
+        mv -f "$stage/previous.yaml" "$config"
+        /etc/init.d/adguardhome start
+        echo 'AdGuard Home did not open its HTTPS port. Restored the previous configuration.' >&2
+        exit 1
+    fi
+fi
+printf 'AdGuard Home root password synchronized. HTTPS management port: %s\n' "$port"

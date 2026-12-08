@@ -28,7 +28,8 @@ jobs:
         run: |
           bash -n build.sh
           for script in files/usr/sbin/network-setup files/lib/preinit/11_bios_console_only \
-            files/etc/uci-defaults/zz-bios-bypass files/etc/profile.d/*.sh console-zh/src/*.sh; do
+            files/etc/uci-defaults/zz-bios-bypass files/etc/profile.d/*.sh console-zh/src/*.sh \
+            adguard-integration/src/adguard-dns-guard* adguard-integration/src/adguard-root-sync; do
             sh -n "$script"
           done
           python3 -m py_compile ./*.py

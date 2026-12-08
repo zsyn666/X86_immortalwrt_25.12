@@ -1,0 +1,5 @@
+# Keep DNS fallback independent of the subscription's proxy groups.
+dns:
+  fallback:
+    - https://223.5.5.5/dns-query
+    - https://120.53.53.53/dns-query

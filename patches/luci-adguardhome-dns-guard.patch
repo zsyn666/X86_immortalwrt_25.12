@@ -1,0 +1,19 @@
+--- a/htdocs/luci-static/resources/view/adguardhome/config.js
++++ b/htdocs/luci-static/resources/view/adguardhome/config.js
+@@ -146,6 +146,16 @@
+ 			_('Enable'),
+ 		);
+ 
++		const hijackOpt = mainSect.taboption(
++			'general',
++			form.Flag,
++			'hijack',
++			'接管局域网 DNS',
++			'AdGuard Home 的 DNS 健康检查通过时，才重定向 br-lan 上的 UDP/TCP 53。',
++		);
++		hijackOpt.default = '0';
++		hijackOpt.rmempty = false;
++
+ 		const configFileOpt = mainSect.taboption(
+ 			'general',
+ 			form.Value,

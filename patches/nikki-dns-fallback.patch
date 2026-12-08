@@ -1,0 +1,20 @@
+--- a/files/nikki.init
++++ b/files/nikki.init
+@@ -195,6 +195,17 @@
+ 				yq -M -i '(.listeners[] | select(.type == "tun")) |= (.auto-route = false | .auto-redirect = false | .auto-detect-interface = false | .disable-icmp-forwarding = true)' "$RUN_PROFILE_PATH"
+ 			fi
+ 		fi
++		# Mihomo needs a primary resolver when the profile supplies a fallback.
++		if yq -M -e '(.dns.enable == true) and ((.dns.nameserver // []) | (length == 0)) and ((.dns.fallback // []) | (length > 0))' \
++			"$RUN_PROFILE_PATH" >/dev/null 2>&1; then
++			yq -M -i '.dns.nameserver = .dns.fallback' "$RUN_PROFILE_PATH"
++		fi
++		# The default fallback must also work before Mihomo downloads GeoIP data.
++		if yq -M -e '((.dns.fallback // []) | (length > 0)) and (.dns."fallback-filter".geoip == null)' \
++			"$RUN_PROFILE_PATH" >/dev/null 2>&1; then
++			yq -M -i '.dns."fallback-filter".geoip = false' "$RUN_PROFILE_PATH"
++		fi
++
+ 	fi
+ 	# check profile
+ 	if [ "$core_only" = 0 ] && [ "$proxy_enabled" = 1 ]; then

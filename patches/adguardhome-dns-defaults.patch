@@ -1,0 +1,26 @@
+--- a/internal/home/config.go
++++ b/internal/home/config.go
+@@ -489,7 +489,13 @@
+ 			RatelimitSubnetLenIPv4: 24,
+ 			RatelimitSubnetLenIPv6: 56,
+ 			RefuseAny:              true,
+-			UpstreamMode:           dnsforward.UpstreamModeLoadBalance,
++			UpstreamDNS: []string{
++				"127.0.0.1:1053",
++				"https://223.5.5.5/dns-query",
++				"https://120.53.53.53/dns-query",
++			},
++			FallbackDNS:    []string{"https://223.5.5.5/dns-query", "https://120.53.53.53/dns-query"},
++			UpstreamMode:   dnsforward.UpstreamModeParallel,
+ 			HandleDDR:              true,
+ 			FastestTimeout:         timeutil.Duration(fastip.DefaultPingWaitTimeout),
+ 
+@@ -516,7 +522,7 @@
+ 			// was later increased to 300 due to https://github.com/AdguardTeam/AdGuardHome/issues/2257
+ 			MaxGoroutines: 300,
+ 		},
+-		UpstreamTimeout:  timeutil.Duration(dnsforward.DefaultTimeout),
++		UpstreamTimeout:  timeutil.Duration(3 * time.Second),
+ 		UsePrivateRDNS:   true,
+ 		ServePlainDNS:    true,
+ 		HostsFileEnabled: true,

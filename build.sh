@@ -72,9 +72,20 @@ wol_rpc="$work/luci/applications/luci-app-wol/root/usr/share/rpcd/ucode/luci.wol
 sed -i 's/^\([[:space:]]*\)parts = map(/\1const parts = map(/' "$wol_rpc"
 grep -Fq 'const parts = map(request.args.args, shellquote);' "$wol_rpc"
 
+agh_recipe="$work/packages/net/adguardhome"
+mkdir -p "$agh_recipe/patches"
+cp "$project/patches/adguardhome-dns-defaults.patch" "$agh_recipe/patches/900-firmware-dns-defaults.patch"
+agh_luci="$work/luci/applications/luci-app-adguardhome"
+if ! grep -Fq 'const hijackOpt = ' "$agh_luci/htdocs/luci-static/resources/view/adguardhome/config.js"; then
+    patch -d "$agh_luci" -p1 < "$project/patches/luci-adguardhome-dns-guard.patch"
+fi
+
+mkdir -p package/custom/adguard-integration
+rsync -a "$project/adguard-integration/" package/custom/adguard-integration/
 cp -aT "$work/turbo-luci-locked/luci-app-turboacc" package/custom/luci-app-turboacc
 cp -aT "$work/turbo-package-locked/shortcut-fe" package/custom/shortcut-fe
 cp -aT "$work/nikki/nikki" package/custom/nikki
+patch -d package/custom/nikki -p1 < "$project/patches/nikki-dns-fallback.patch"
 cp -aT "$work/nikki/mihomo-meta" package/custom/mihomo-meta
 patch -d package/custom/mihomo-meta -p1 < "$project/mihomo-source.patch"
 cp -aT "$work/nikki/luci-app-nikki" package/custom/luci-app-nikki
