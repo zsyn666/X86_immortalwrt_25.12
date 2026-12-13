@@ -47,6 +47,31 @@ fetch_source() {
     fi
 }
 
+compile_firmware() {
+    cd "$work/source"
+    make -j"$jobs" V=s
+
+    artifact_dir="$work/candidate"
+    mkdir -p "$artifact_dir"
+    image=immortalwrt-25.12.2-x86-64-generic-ext4-combined.img.gz
+    target=bin/targets/x86/64
+    install -m 644 "$target/immortalwrt-x86-64-generic-ext4-combined.img.gz" "$artifact_dir/$image"
+    install -m 644 "$target/immortalwrt-x86-64-generic.manifest" "$artifact_dir/packages.manifest"
+    install -m 644 bin/packages/x86_64/base/console-zh-1-r1.apk "$artifact_dir/"
+    (
+        cd "$artifact_dir"
+        gzip -t "$image"
+        sha256sum "$image" > SHA256SUMS
+        sha256sum console-zh-1-r1.apk > console-zh-1-r1.apk.sha256
+    )
+}
+
+# CI runs the download separately so it can time out and retry independently.
+if [[ ${1:-} == compile ]]; then
+    compile_firmware
+    exit 0
+fi
+
 pids=()
 while read -r name repo ref; do
     fetch_source "$name" "$repo" "$ref" &
@@ -144,18 +169,4 @@ if [[ ${1:-} == configure ]]; then
     exit 0
 fi
 make -j"$jobs" download
-make -j"$jobs" V=s
-
-artifact_dir="$work/candidate"
-mkdir -p "$artifact_dir"
-image=immortalwrt-25.12.2-x86-64-generic-ext4-combined.img.gz
-target=bin/targets/x86/64
-install -m 644 "$target/immortalwrt-x86-64-generic-ext4-combined.img.gz" "$artifact_dir/$image"
-install -m 644 "$target/immortalwrt-x86-64-generic.manifest" "$artifact_dir/packages.manifest"
-install -m 644 bin/packages/x86_64/base/console-zh-1-r1.apk "$artifact_dir/"
-(
-    cd "$artifact_dir"
-    gzip -t "$image"
-    sha256sum "$image" > SHA256SUMS
-    sha256sum console-zh-1-r1.apk > console-zh-1-r1.apk.sha256
-)
+compile_firmware

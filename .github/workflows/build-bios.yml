@@ -41,6 +41,10 @@ jobs:
     timeout-minutes: 360
     env:
       BUILD_JOBS: 4
+      DOWNLOAD_MIRROR: 'https://sources.cdn.openwrt.org;https://sources-cdn.immortalwrt.org'
+      # download.pl appends these after its own curl defaults. Move on to the
+      # next mirror instead of repeatedly waiting on the same slow endpoint.
+      CURL_OPTIONS: '--retry 0 --max-time 180 --speed-limit 131072 --speed-time 15 --no-progress-meter'
       PYTHONDONTWRITEBYTECODE: 1
     defaults:
       run:
@@ -73,8 +77,38 @@ jobs:
             exit 1
           fi
 
+      - name: Prepare sources and validate configuration
+        run: bash build.sh configure 2>&1 | tee "$RUNNER_TEMP/immortalwrt-configure.log"
+
+      - name: Restore downloaded sources
+        id: downloads
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/immortalwrt-bios/source/dl
+          key: immortalwrt-dl-v1-${{ hashFiles('sources.lock', 'build.config', '*.patch', 'patches/*.patch') }}
+
+      - name: Download dependencies
+        run: |
+          cd "$BUILD_WORKDIR/source"
+          download() {
+            timeout --kill-after=30s 25m make -j8 download V=s 2>&1 |
+              tee -a "$RUNNER_TEMP/immortalwrt-download.log"
+          }
+          if ! download; then
+            echo '::warning::Retrying missing downloads with alternate mirrors.'
+            export DOWNLOAD_MIRROR='https://sources.openwrt.org;https://sources.immortalwrt.org'
+            download
+          fi
+
+      - name: Cache downloaded sources
+        if: steps.downloads.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/immortalwrt-bios/source/dl
+          key: ${{ steps.downloads.outputs.cache-primary-key }}
+
       - name: Build firmware and checksums
-        run: bash build.sh 2>&1 | tee "$RUNNER_TEMP/immortalwrt-build.log"
+        run: bash build.sh compile 2>&1 | tee "$RUNNER_TEMP/immortalwrt-build.log"
 
       - name: Verify BIOS boot, networking and services
         run: |
