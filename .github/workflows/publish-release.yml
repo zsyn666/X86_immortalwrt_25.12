@@ -1,0 +1,106 @@
+name: Publish Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Successful "Build ImmortalWrt x86-64 BIOS" run ID to publish'
+        required: true
+        type: string
+      tag:
+        description: 'Release tag, e.g. v25.12.2-r4'
+        required: true
+        type: string
+      title:
+        description: 'Release title (defaults to the tag)'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Resolve build artifact
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          set -euo pipefail
+          run=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID")
+          conclusion=$(jq -r '.conclusion' <<<"$run")
+          if [ "$conclusion" != "success" ]; then
+            echo "::error::Run $RUN_ID conclusion is '$conclusion', expected success."
+            exit 1
+          fi
+          artifact=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/artifacts" \
+            --jq '[.artifacts[] | select(.expired == false and (.name | startswith("immortalwrt-25.12.2-x86-64-bios-")))] | first | .name // empty')
+          if [ -z "$artifact" ]; then
+            echo "::error::No unexpired firmware artifact found for run $RUN_ID."
+            exit 1
+          fi
+          echo "sha=$(jq -r '.head_sha' <<<"$run")" >> "$GITHUB_OUTPUT"
+          echo "run_number=$(jq -r '.run_number' <<<"$run")" >> "$GITHUB_OUTPUT"
+          echo "artifact=$artifact" >> "$GITHUB_OUTPUT"
+
+      - name: Download verified artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ inputs.run_id }}
+          ARTIFACT: ${{ steps.resolve.outputs.artifact }}
+        run: |
+          set -euo pipefail
+          gh run download "$RUN_ID" --repo "$GH_REPO" --name "$ARTIFACT" --dir dist
+          find dist -type f | sort
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          TITLE: ${{ inputs.title }}
+          SHA: ${{ steps.resolve.outputs.sha }}
+          RUN_NUMBER: ${{ steps.resolve.outputs.run_number }}
+          RUN_ID: ${{ inputs.run_id }}
+          ARTIFACT: ${{ steps.resolve.outputs.artifact }}
+        run: |
+          set -euo pipefail
+          title=${TITLE:-$TAG}
+          notes="$RUNNER_TEMP/release-notes.md"
+          {
+            echo "ImmortalWrt 25.12.2 x86-64 BIOS 固件，由 GitHub Actions 构建并通过 QEMU 验收。"
+            echo
+            echo "- 构建运行：[#$RUN_NUMBER](https://github.com/$GH_REPO/actions/runs/$RUN_ID)"
+            echo "- 提交：\`$SHA\`"
+            echo "- 产物：\`$ARTIFACT\`"
+            echo
+            echo "下载后请先校验并解压镜像："
+            echo
+            echo '```sh'
+            echo "sha256sum -c SHA256SUMS"
+            echo "gzip -dk immortalwrt-25.12.2-x86-64-generic-ext4-combined.img.gz"
+            echo '```'
+          } > "$notes"
+          if [ -f dist/SHA256SUMS ]; then
+            {
+              echo
+              echo "### SHA256SUMS"
+              echo
+              echo '```'
+              cat dist/SHA256SUMS
+              echo '```'
+            } >> "$notes"
+          fi
+          mapfile -t files < <(find dist -type f | sort)
+          gh release create "$TAG" "${files[@]}" \
+            --repo "$GH_REPO" \
+            --target "$SHA" \
+            --title "$title" \
+            --notes-file "$notes"
